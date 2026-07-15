@@ -1,0 +1,19 @@
+# 编译产物
+Debug/
+Release/
+build/
+*.o
+*.d
+*.elf
+*.hex
+*.bin
+*.map
+*.lst
+*.su
+
+# IDE 配置
+.settings/
+.vscode/
+.project
+.cproject
+*.launch
