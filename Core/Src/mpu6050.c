@@ -130,7 +130,7 @@ HAL_StatusTypeDef MPU6050_ReadAccel(I2C_HandleTypeDef *hi2c, uint16_t addr, int1
     uint8_t buffer[6];
 
     HAL_StatusTypeDef status = HAL_I2C_Mem_Read(hi2c, addr, MPU6050_ACCEL_XOUT_H, 
-                                                I2C_MEMADD_SIZE_8BIT, buffer, 6, 100);
+                                                I2C_MEMADD_SIZE_8BIT, buffer, 6, MPU6050_READ_TIMEOUT_MS);
     
     if (status == HAL_OK) // 只有在成功时才拼接数据，规避无效抖动
     {
@@ -150,7 +150,7 @@ HAL_StatusTypeDef MPU6050_ReadGyro(I2C_HandleTypeDef *hi2c, uint16_t addr, int16
     uint8_t buffer[6];
 
     HAL_StatusTypeDef status = HAL_I2C_Mem_Read(hi2c, addr, MPU6050_GYRO_XOUT_H, 
-                                                I2C_MEMADD_SIZE_8BIT, buffer, 6, 100);
+                                                I2C_MEMADD_SIZE_8BIT, buffer, 6, MPU6050_READ_TIMEOUT_MS);
 
     if (status == HAL_OK) // 核心修复：规避总线忙或错位时的突变杂波
     {
@@ -165,8 +165,10 @@ HAL_StatusTypeDef MPU6050_ReadGyro(I2C_HandleTypeDef *hi2c, uint16_t addr, int16
 HAL_StatusTypeDef MPU6050_ReadAll(I2C_HandleTypeDef *hi2c, uint16_t addr, int16_t *ax, int16_t *ay, int16_t *az, int16_t *gx, int16_t *gy, int16_t *gz)
 {
     uint8_t buffer[14];
-    // 连续读取 14 字节：Accel(6) + Temp(2) + Gyro(6)
-    HAL_StatusTypeDef status = HAL_I2C_Mem_Read(hi2c, addr, 0x3B, I2C_MEMADD_SIZE_8BIT, buffer, 14, 100);
+    // 连续读取 14 字节：Accel(6) + Temp(2) + Gyro(6)。
+    // 400 kHz 正常总线时间远小于 2 ms；异常时尽快返回并让本帧带错误位图。
+    HAL_StatusTypeDef status = HAL_I2C_Mem_Read(hi2c, addr, 0x3B, I2C_MEMADD_SIZE_8BIT,
+                                                buffer, 14, MPU6050_READ_TIMEOUT_MS);
     
     if (status == HAL_OK) {
         *ax = (int16_t)((buffer[0] << 8) | buffer[1]);

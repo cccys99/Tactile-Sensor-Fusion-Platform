@@ -5,6 +5,10 @@
 
 #define MPU6050_ADDR		      0xD2
 
+/* 初始化允许较长等待；采集阶段必须在一个 5 ms 周期内返回。 */
+#define MPU6050_INIT_TIMEOUT_MS  100U
+#define MPU6050_READ_TIMEOUT_MS  2U
+
 #define	MPU6050_SMPLRT_DIV		0x19
 #define	MPU6050_CONFIG			  0x1A
 #define	MPU6050_GYRO_CONFIG		0x1B

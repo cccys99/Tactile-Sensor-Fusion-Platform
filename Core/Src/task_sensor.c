@@ -4,102 +4,113 @@
 #include "sys_def.h"
 #include "mpu6050.h"
 #include "bmp5.h"
+#include "FreeRTOS.h"
+#include "task.h"
 
-#define ACCEL_SENSITIVITY 16384.0f 
-#define GYRO_SENSITIVITY  16.4f  
+#define ACCEL_SENSITIVITY 16384.0f
+#define GYRO_SENSITIVITY  16.4f
 
-// µº»ÎÕ‚≤ø”≤º˛±‰¡ø
 extern struct bmp5_dev dev_s1, dev_s2, dev_s3, dev_s4, dev_s5, dev_s6, dev_s7, dev_s8, dev_s9, dev_s10, dev_s11, dev_s12;
 extern struct bmp5_osr_odr_press_config osr_cfg_s1, osr_cfg_s2, osr_cfg_s3, osr_cfg_s4, osr_cfg_s5, osr_cfg_s6, osr_cfg_s7, osr_cfg_s8, osr_cfg_s9, osr_cfg_s10, osr_cfg_s11, osr_cfg_s12;
 extern struct bmp5_sensor_data data_s1, data_s2, data_s3, data_s4, data_s5, data_s6, data_s7, data_s8, data_s9, data_s10, data_s11, data_s12;
-
 extern uint16_t imu_addr1, imu_addr2, imu_addr3;
-extern int16_t ax, ay, az, gx, gy, gz;
-extern int16_t ax2, ay2, az2, gx2, gy2, gz2;
-extern int16_t ax3, ay3, az3, gx3, gy3, gz3;
-extern float AccX_g, AccY_g, AccZ_g, GyroX_dps, GyroY_dps, GyroZ_dps;
-extern float AccX_g2, AccY_g2, AccZ_g2, GyroX_dps2, GyroY_dps2, GyroZ_dps2;
-extern float AccX_g3, AccY_g3, AccZ_g3, GyroX_dps3, GyroY_dps3, GyroZ_dps3;
-
 extern I2C_HandleTypeDef hi2c1, hi2c2, hi2c3;
-extern float isr_current_force;
-extern volatile uint8_t isr_force_updated;
 
-extern osThreadId_t TxTaskHandle;
-
+osMessageQueueId_t sample_queue;
 osThreadId_t SensorTaskHandle;
+
 const osThreadAttr_t SensorTask_attributes = {
-  .name = "SensorTask",
-  .stack_size = 1024 * 4,
-  .priority = (osPriority_t) osPriorityHigh,
+    .name = "SensorTask",
+    .stack_size = 1024 * 4,
+    .priority = (osPriority_t)osPriorityHigh,
 };
 
-void SensorTask_Init(void) {
-  SensorTaskHandle = osThreadNew(StartSensorTask, NULL, &SensorTask_attributes);
+void SampleQueue_Init(void)
+{
+    /* ÈòüÂàóÂ§çÂà∂Êï¥Â∏ßÔºåUART ÂèëÈÄÅ‰ªªÂä°‰∏ç‰ºö‰∏éÈááÈõÜ‰ªªÂä°ÂêåÊó∂ËÆøÈóÆÂêå‰∏Ä‰ªΩÂèØÂèòÊï∞ÊçÆ„ÄÇ */
+    sample_queue = osMessageQueueNew(SAMPLE_QUEUE_DEPTH, sizeof(MultiModalFrame_t), NULL);
+    if (sample_queue == NULL) {
+        Error_Handler();
+    }
 }
 
-void StartSensorTask(void *argument) {
-    uint8_t int_status_s1, int_status_s2, int_status_s3, int_status_s4;
-    uint8_t int_status_s5, int_status_s6, int_status_s7, int_status_s8;
-    uint8_t int_status_s9, int_status_s10, int_status_s11, int_status_s12;
-      
-  static uint32_t blink_counter = 0;
-  // ªÒ»°æ¯∂‘∆µ„ª˘◊º£¨»∑±£ ±º‰¥¡≤ª∆Ø“∆
-  uint32_t tick_start = osKernelGetTickCount();
-  
-    for(;;) {
-      
-        // »ŒŒÒ‘À––µ∆
-        if (++blink_counter >= 200) { // 200 * 5ms = 1√Î
-            HAL_GPIO_TogglePin(GPIOF, GPIO_PIN_9); 
-            blink_counter = 0;
+void SensorTask_Init(void)
+{
+    SensorTaskHandle = osThreadNew(StartSensorTask, NULL, &SensorTask_attributes);
+    if (SensorTaskHandle == NULL) {
+        Error_Handler();
+    }
+}
+
+void StartSensorTask(void *argument)
+{
+    struct bmp5_dev *bmp_devs[12] = {
+        &dev_s1, &dev_s2, &dev_s3, &dev_s4, &dev_s5, &dev_s6,
+        &dev_s7, &dev_s8, &dev_s9, &dev_s10, &dev_s11, &dev_s12
+    };
+    struct bmp5_osr_odr_press_config *bmp_cfgs[12] = {
+        &osr_cfg_s1, &osr_cfg_s2, &osr_cfg_s3, &osr_cfg_s4,
+        &osr_cfg_s5, &osr_cfg_s6, &osr_cfg_s7, &osr_cfg_s8,
+        &osr_cfg_s9, &osr_cfg_s10, &osr_cfg_s11, &osr_cfg_s12
+    };
+    struct bmp5_sensor_data *bmp_data[12] = {
+        &data_s1, &data_s2, &data_s3, &data_s4, &data_s5, &data_s6,
+        &data_s7, &data_s8, &data_s9, &data_s10, &data_s11, &data_s12
+    };
+    I2C_HandleTypeDef *imu_i2c[3] = {&hi2c1, &hi2c2, &hi2c3};
+    uint16_t *imu_addr[3] = {&imu_addr1, &imu_addr2, &imu_addr3};
+    uint32_t sequence = 0U;
+    TickType_t last_wake_time = xTaskGetTickCount();
+
+    (void)argument;
+    for (;;) {
+        MultiModalFrame_t frame = {0};
+        TickType_t cycle_start = xTaskGetTickCount();
+        uint8_t drdy_status;
+        uint32_t i;
+
+        /* ËÆ∞ÂΩïÈááÈõÜÊó∂ÂàªÔºåËÄå‰∏çÊòØÂêéÁª≠ UART ÂºÄÂßãÂèëÈÄÅÁöÑÊó∂Âàª„ÄÇ */
+        frame.timestamp_ms = (uint32_t)cycle_start;
+        frame.sequence = sequence++;
+        frame.deadline_miss_count = sys_health.deadline_miss_count;
+        frame.queue_overflow_count = sys_health.queue_overflow_count;
+        frame.uart_dma_error_count = sys_health.uart_dma_error_count;
+
+        for (i = 0U; i < 12U; ++i) {
+            if ((bmp5_get_interrupt_status(&drdy_status, bmp_devs[i]) != BMP5_OK) ||
+                ((drdy_status & BMP5_INT_ASSERTED_DRDY) == 0U) ||
+                (bmp5_get_sensor_data(bmp_data[i], bmp_cfgs[i], bmp_devs[i]) != BMP5_OK)) {
+                frame.bmp_error_mask |= (uint16_t)(1U << i);
+            }
+            frame.pressure_pa[i] = bmp_data[i]->pressure;
         }
-        // ∏¸–¬»´æ÷œµÕ≥‘À–– ±º‰¥¡
+
+        for (i = 0U; i < 3U; ++i) {
+            int16_t raw_ax, raw_ay, raw_az, raw_gx, raw_gy, raw_gz;
+            if ((*imu_addr[i] == 0U) ||
+                (MPU6050_ReadAll(imu_i2c[i], *imu_addr[i], &raw_ax, &raw_ay, &raw_az,
+                                 &raw_gx, &raw_gy, &raw_gz) != HAL_OK)) {
+                frame.imu_error_mask |= (uint8_t)(1U << i);
+                continue;
+            }
+            frame.accel_g[i][0] = raw_ax / ACCEL_SENSITIVITY;
+            frame.accel_g[i][1] = raw_ay / ACCEL_SENSITIVITY;
+            frame.accel_g[i][2] = raw_az / ACCEL_SENSITIVITY;
+            frame.gyro_dps[i][0] = raw_gx / GYRO_SENSITIVITY;
+            frame.gyro_dps[i][1] = raw_gy / GYRO_SENSITIVITY;
+            frame.gyro_dps[i][2] = raw_gz / GYRO_SENSITIVITY;
+        }
+
+        /* ÈòüÂàóÊª°Êó∂‰∏¢ÂºÉÊú¨Â∏ßÂπ∂ËÆ°Êï∞Ôºå‰∏çËÉΩÊÇÑÊÇÑË¶ÜÁõñÊóßÊï∞ÊçÆ„ÄÇ */
+        if (osMessageQueuePut(sample_queue, &frame, 0U, 0U) != osOK) {
+            sys_health.queue_overflow_count++;
+        }
         sys_health.sensor_task_tick++;
+        if ((xTaskGetTickCount() - cycle_start) > pdMS_TO_TICKS(SAMPLE_PERIOD_MS)) {
+            sys_health.deadline_miss_count++;
+        }
 
-        // 1. ∂¡»° BMP580 ’Û¡–
-        if (bmp5_get_interrupt_status(&int_status_s1, &dev_s1) == BMP5_OK && (int_status_s1 & BMP5_INT_ASSERTED_DRDY)) { bmp5_get_sensor_data(&data_s1, &osr_cfg_s1, &dev_s1); }
-        if (bmp5_get_interrupt_status(&int_status_s2, &dev_s2) == BMP5_OK && (int_status_s2 & BMP5_INT_ASSERTED_DRDY)) { bmp5_get_sensor_data(&data_s2, &osr_cfg_s2, &dev_s2); }
-        if (bmp5_get_interrupt_status(&int_status_s3, &dev_s3) == BMP5_OK && (int_status_s3 & BMP5_INT_ASSERTED_DRDY)) { bmp5_get_sensor_data(&data_s3, &osr_cfg_s3, &dev_s3); }
-        if (bmp5_get_interrupt_status(&int_status_s4, &dev_s4) == BMP5_OK && (int_status_s4 & BMP5_INT_ASSERTED_DRDY)) { bmp5_get_sensor_data(&data_s4, &osr_cfg_s4, &dev_s4); }
-        
-        if (bmp5_get_interrupt_status(&int_status_s5, &dev_s5) == BMP5_OK && (int_status_s5 & BMP5_INT_ASSERTED_DRDY)) { bmp5_get_sensor_data(&data_s5, &osr_cfg_s5, &dev_s5); }
-        if (bmp5_get_interrupt_status(&int_status_s6, &dev_s6) == BMP5_OK && (int_status_s6 & BMP5_INT_ASSERTED_DRDY)) { bmp5_get_sensor_data(&data_s6, &osr_cfg_s6, &dev_s6); }
-        if (bmp5_get_interrupt_status(&int_status_s7, &dev_s7) == BMP5_OK && (int_status_s7 & BMP5_INT_ASSERTED_DRDY)) { bmp5_get_sensor_data(&data_s7, &osr_cfg_s7, &dev_s7); }
-        if (bmp5_get_interrupt_status(&int_status_s8, &dev_s8) == BMP5_OK && (int_status_s8 & BMP5_INT_ASSERTED_DRDY)) { bmp5_get_sensor_data(&data_s8, &osr_cfg_s8, &dev_s8); }
-        
-        if (bmp5_get_interrupt_status(&int_status_s9, &dev_s9) == BMP5_OK && (int_status_s9 & BMP5_INT_ASSERTED_DRDY)) { bmp5_get_sensor_data(&data_s9, &osr_cfg_s9, &dev_s9); }
-        if (bmp5_get_interrupt_status(&int_status_s10, &dev_s10) == BMP5_OK && (int_status_s10 & BMP5_INT_ASSERTED_DRDY)) { bmp5_get_sensor_data(&data_s10, &osr_cfg_s10, &dev_s10); }
-        if (bmp5_get_interrupt_status(&int_status_s11, &dev_s11) == BMP5_OK && (int_status_s11 & BMP5_INT_ASSERTED_DRDY)) { bmp5_get_sensor_data(&data_s11, &osr_cfg_s11, &dev_s11); }
-        if (bmp5_get_interrupt_status(&int_status_s12, &dev_s12) == BMP5_OK && (int_status_s12 & BMP5_INT_ASSERTED_DRDY)) { bmp5_get_sensor_data(&data_s12, &osr_cfg_s12, &dev_s12); }
-
-        // 2. ∂¡»° MPU6050 ‘À∂Ø—ßÃÿ’˜ ( π”√ ReadAll)
-        //  ÷÷∏ 1
-        if (imu_addr1 != 0) {
-            if (HAL_OK == MPU6050_ReadAll(&hi2c1, imu_addr1, &ax, &ay, &az, &gx, &gy, &gz)) {
-                AccX_g = ax / ACCEL_SENSITIVITY; AccY_g = ay / ACCEL_SENSITIVITY; AccZ_g = az / ACCEL_SENSITIVITY;
-                GyroX_dps = gx / GYRO_SENSITIVITY; GyroY_dps = gy / GYRO_SENSITIVITY; GyroZ_dps = gz / GYRO_SENSITIVITY;
-            }
-        } else { AccX_g = 0; AccY_g = 0; AccZ_g = 0; GyroX_dps = 0; GyroY_dps = 0; GyroZ_dps = 0; }
-        
-        //  ÷÷∏ 2
-        if (imu_addr2 != 0) {
-            if (HAL_OK == MPU6050_ReadAll(&hi2c2, imu_addr2, &ax2, &ay2, &az2, &gx2, &gy2, &gz2)) {
-                AccX_g2 = ax2 / ACCEL_SENSITIVITY; AccY_g2 = ay2 / ACCEL_SENSITIVITY; AccZ_g2 = az2 / ACCEL_SENSITIVITY;
-                GyroX_dps2 = gx2 / GYRO_SENSITIVITY; GyroY_dps2 = gy2 / GYRO_SENSITIVITY; GyroZ_dps2 = gz2 / GYRO_SENSITIVITY;
-            }
-        } else { AccX_g2 = 0; AccY_g2 = 0; AccZ_g2 = 0; GyroX_dps2 = 0; GyroY_dps2 = 0; GyroZ_dps2 = 0; }
-        
-        //  ÷÷∏ 3
-        if (imu_addr3 != 0) {
-            if (HAL_OK == MPU6050_ReadAll(&hi2c3, imu_addr3, &ax3, &ay3, &az3, &gx3, &gy3, &gz3)) {
-                AccX_g3 = ax3 / ACCEL_SENSITIVITY; AccY_g3 = ay3 / ACCEL_SENSITIVITY; AccZ_g3 = az3 / ACCEL_SENSITIVITY;
-                GyroX_dps3 = gx3 / GYRO_SENSITIVITY; GyroY_dps3 = gy3 / GYRO_SENSITIVITY; GyroZ_dps3 = gz3 / GYRO_SENSITIVITY;
-            }
-        } else { AccX_g3 = 0; AccY_g3 = 0; AccZ_g3 = 0; GyroX_dps3 = 0; GyroY_dps3 = 0; GyroZ_dps3 = 0; }
-        
-        // 3. Õ®÷™Õ®–≈»ŒŒÒø…“‘∑¢ ˝æ›¡À
-        osThreadFlagsSet(TxTaskHandle, 0x01);
-        osDelay(1);
+        /* ÁªùÂØπÂë®ÊúüË∞ÉÂ∫¶ÔºöËØªÂèñËÄóÊó∂‰∏ç‰ºöÁ¥ØÁßØÂà∞‰∏ã‰∏ÄÊ¨° 5 ms Âë®Êúü‰∏≠„ÄÇ */
+        vTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(SAMPLE_PERIOD_MS));
     }
 }

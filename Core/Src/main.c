@@ -40,8 +40,8 @@
 
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
-#define ACCEL_SENSITIVITY 16384.0f // ¶ÔÓ¦ ¡À2g
-#define GYRO_SENSITIVITY  16.4f    // ¶ÔÓ¦ ¡À2000 dps (GYRO_CONFIG = 0x18)
+#define ACCEL_SENSITIVITY 16384.0f // å¯¹åº” Â±2g
+#define GYRO_SENSITIVITY  16.4f    // å¯¹åº” Â±2000 dps (GYRO_CONFIG = 0x18)
 
 /* USER CODE END PTD */
 
@@ -57,11 +57,11 @@
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
-// È«¾Ö×´Ì¬³Ø
+// å…¨å±€çŠ¶æ€æ± 
 volatile System_Health_t sys_health = {0};
 volatile MultiModal_State_t sensor_data_pool = {0};
 
-/* --- ¿çÈÎÎñÈ«¾Ö±äÁ¿ --- */
+/* --- è·¨ä»»åŠ¡å…¨å±€å˜é‡ --- */
 uint16_t imu_addr1 = 0; 
 uint16_t imu_addr2 = 0;
 uint16_t imu_addr3 = 0;
@@ -75,7 +75,7 @@ float AccX_g2, AccY_g2, AccZ_g2, GyroX_dps2, GyroY_dps2, GyroZ_dps2;
 int16_t ax3, ay3, az3, gx3, gy3, gz3;
 float AccX_g3, AccY_g3, AccZ_g3, GyroX_dps3, GyroY_dps3, GyroZ_dps3;
 
-// BMP580 Æ¬Ñ¡Ó²¼şÅäÖÃ
+// BMP580 ç‰‡é€‰ç¡¬ä»¶é…ç½®
 Bmp5_Hal_Config_t cs1 = { .hspi = &hspi1, .cs_port = GPIOC, .cs_pin = SPI1_CS1_Pin };
 Bmp5_Hal_Config_t cs2 = { .hspi = &hspi1, .cs_port = GPIOC, .cs_pin = SPI1_CS2_Pin };
 Bmp5_Hal_Config_t cs3 = { .hspi = &hspi1, .cs_port = GPIOB, .cs_pin = SPI1_CS3_Pin };
@@ -89,7 +89,7 @@ Bmp5_Hal_Config_t cs10 = { .hspi = &hspi2, .cs_port = GPIOD, .cs_pin = SPI2_CS10
 Bmp5_Hal_Config_t cs11 = { .hspi = &hspi2, .cs_port = GPIOD, .cs_pin = SPI2_CS11_Pin };
 Bmp5_Hal_Config_t cs12 = { .hspi = &hspi2, .cs_port = GPIOD, .cs_pin = SPI2_CS12_Pin };
 
-// ÍÆÀ­Á¦¼Æµ×²ã»º³åÇø
+// æ¨æ‹‰åŠ›è®¡åº•å±‚ç¼“å†²åŒº
 uint8_t rx2_byte;           
 char rx2_buffer[64];        
 uint8_t rx2_idx = 0;        
@@ -97,19 +97,19 @@ float isr_current_force = 0.0f;
 volatile uint8_t isr_force_updated = 0;
 
 // ==========================================
-// È«¾Ö±äÁ¿
+// å…¨å±€å˜é‡
 // ==========================================
-// BMP580 Éè±¸¾ä±ú
+// BMP580 è®¾å¤‡å¥æŸ„
 struct bmp5_dev dev_s1, dev_s2, dev_s3, dev_s4;
 struct bmp5_dev dev_s5, dev_s6, dev_s7, dev_s8;
 struct bmp5_dev dev_s9, dev_s10, dev_s11, dev_s12;
 
-// BMP580 ÅäÖÃ½á¹¹Ìå
+// BMP580 é…ç½®ç»“æ„ä½“
 struct bmp5_osr_odr_press_config osr_cfg_s1, osr_cfg_s2, osr_cfg_s3, osr_cfg_s4;
 struct bmp5_osr_odr_press_config osr_cfg_s5, osr_cfg_s6, osr_cfg_s7, osr_cfg_s8;
 struct bmp5_osr_odr_press_config osr_cfg_s9, osr_cfg_s10, osr_cfg_s11, osr_cfg_s12;
 
-// BMP580 Êı¾İ½á¹¹Ìå
+// BMP580 æ•°æ®ç»“æ„ä½“
 struct bmp5_sensor_data data_s1, data_s2, data_s3, data_s4;
 struct bmp5_sensor_data data_s5, data_s6, data_s7, data_s8;
 struct bmp5_sensor_data data_s9, data_s10, data_s11, data_s12;
@@ -209,10 +209,10 @@ int main(void)
   MX_USART1_UART_Init();
   MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
-  // 1. ³õÊ¼»¯ÍÆÀ­Á¦¼ÆÒì²½ÖĞ¶Ï½ÓÊÕ
+  // 1. åˆå§‹åŒ–æ¨æ‹‰åŠ›è®¡å¼‚æ­¥ä¸­æ–­æ¥æ”¶
   HAL_UART_Receive_IT(&huart2, &rx2_byte, 1);
 
-  // 2. ³õÊ¼»¯ BMP580 Ó²¼ş²ã°ó¶¨
+  // 2. åˆå§‹åŒ– BMP580 ç¡¬ä»¶å±‚ç»‘å®š
   struct bmp5_dev* dev_ptrs[12] = {&dev_s1, &dev_s2, &dev_s3, &dev_s4, &dev_s5, &dev_s6, &dev_s7, &dev_s8, &dev_s9, &dev_s10, &dev_s11, &dev_s12};
   Bmp5_Hal_Config_t* cs_ptrs[12] = {&cs1, &cs2, &cs3, &cs4, &cs5, &cs6, &cs7, &cs8, &cs9, &cs10, &cs11, &cs12};
   
@@ -224,7 +224,7 @@ int main(void)
       dev_ptrs[i]->intf_ptr = cs_ptrs[i];
   }
 
-  // 3. Ó²¼ş¼¶¸´Î»Óë²ÎÊıĞ´Èë
+  // 3. ç¡¬ä»¶çº§å¤ä½ä¸å‚æ•°å†™å…¥
   uint8_t soft_reset_cmd = 0xB6;
   for(int i=0; i<12; i++) { bmp5_spi_write_hal(0x7E, &soft_reset_cmd, 1, cs_ptrs[i]); }
   HAL_Delay(10); 
@@ -233,17 +233,18 @@ int main(void)
   set_config(&osr_cfg_s5, &dev_s5); set_config(&osr_cfg_s6, &dev_s6); set_config(&osr_cfg_s7, &dev_s7); set_config(&osr_cfg_s8, &dev_s8);
   set_config(&osr_cfg_s9, &dev_s9); set_config(&osr_cfg_s10, &dev_s10); set_config(&osr_cfg_s11, &dev_s11); set_config(&osr_cfg_s12, &dev_s12);
   
-  // 4. MPU6050 ÖÇÄÜĞáÌ½
+  // 4. MPU6050 æ™ºèƒ½å—…æ¢
   imu_addr1 = Smart_MPU6050_Init(&hi2c1, 1);
   imu_addr2 = Smart_MPU6050_Init(&hi2c2, 2);
   imu_addr3 = Smart_MPU6050_Init(&hi2c3, 3);
   
-  SensorTask_Init();
-  TxTask_Init();
   /* USER CODE END 2 */
 
-  /* Init scheduler */
-  osKernelInitialize();  /* Call init function for freertos objects (in freertos.c) */
+  /* CMSIS è¦å…ˆåˆå§‹åŒ–å†…æ ¸å†åˆ›å»ºé˜Ÿåˆ—å’Œä»»åŠ¡ï¼›é˜Ÿåˆ—å¿…é¡»å…ˆäºä¸¤ä¸ªåº”ç”¨ä»»åŠ¡å»ºç«‹ã€‚ */
+  osKernelInitialize();
+  SampleQueue_Init();
+  SensorTask_Init();
+  TxTask_Init();
   MX_FREERTOS_Init();
 
   /* Start scheduler */
@@ -312,23 +313,31 @@ int fputc(int ch, FILE *f) {
     HAL_UART_Transmit(&huart1, (uint8_t *)&ch, 1, 0xFFFF);
     return ch;
 }
-// µ¼Èëtask_tx.cÀï¶¨ÒåµÄÈÎÎñ¾ä±ú
+// å¯¼å…¥task_tx.cé‡Œå®šä¹‰çš„ä»»åŠ¡å¥æŸ„
 extern osThreadId_t TxTaskHandle;
 
-// µ± UART µÄ DMA ·¢ËÍ³¹µ×Íê³ÉÊ±£¬HAL ¿â»á×Ô¶¯Ìø½øÕâ¸öº¯Êı
+// å½“ UART çš„ DMA å‘é€å½»åº•å®Œæˆæ—¶ï¼ŒHAL åº“ä¼šè‡ªåŠ¨è·³è¿›è¿™ä¸ªå‡½æ•°
 void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
 {
     if (huart->Instance == USART1) {
-        // Èç¹ûÊÇ UART1 ·¢ËÍÍê³É£¬¸ø TxTask ·¢ËÍÒ»¸ö»½ĞÑĞÅºÅ (0x02)
-        // ×¢Òâ£ºÒòÎªÕâÊÇÔÚÖĞ¶Ï (ISR) Àï£¬ËùÒÔ±ØĞëÓÃ RTOS Ìá¹©µÄ°²È« API£¬»òÕßÈ·±£²»»áÒı·¢ÉÏÏÂÎÄ´íÎó¡£
-        // osThreadFlagsSet ÊÇÖ§³ÖÔÚÖĞ¶ÏÖĞµ÷ÓÃµÄ¡£
+        // å¦‚æœæ˜¯ UART1 å‘é€å®Œæˆï¼Œç»™ TxTask å‘é€ä¸€ä¸ªå”¤é†’ä¿¡å·
+        // æ³¨æ„ï¼šå› ä¸ºè¿™æ˜¯åœ¨ä¸­æ–­ (ISR) é‡Œï¼Œæ‰€ä»¥å¿…é¡»ç”¨ RTOS æä¾›çš„å®‰å…¨ APIï¼Œæˆ–è€…ç¡®ä¿ä¸ä¼šå¼•å‘ä¸Šä¸‹æ–‡é”™è¯¯ã€‚
+        // osThreadFlagsSet æ˜¯æ”¯æŒåœ¨ä¸­æ–­ä¸­è°ƒç”¨çš„ã€‚
         if (TxTaskHandle != NULL) {
-            osThreadFlagsSet(TxTaskHandle, 0x02);
+            osThreadFlagsSet(TxTaskHandle, UART_TX_DONE_FLAG);
         }
     }
 }
 
-//ÍÆÀ­Á¦¼ÆÒì²½ÖĞ¶Ï½ÓÊÕ»Øµ÷ 
+/* UART/DMA å‡ºé”™æ—¶å”¤é†’å‘é€ä»»åŠ¡ï¼Œç”±å‘é€ä»»åŠ¡ä¸­æ­¢å¡ä½çš„ä¼ è¾“å¹¶è®°å½•é”™è¯¯ã€‚ */
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
+{
+    if ((huart->Instance == USART1) && (TxTaskHandle != NULL)) {
+        osThreadFlagsSet(TxTaskHandle, UART_TX_ERROR_FLAG);
+    }
+}
+
+//æ¨æ‹‰åŠ›è®¡å¼‚æ­¥ä¸­æ–­æ¥æ”¶å›è°ƒ
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 {
     if (huart->Instance == USART2)

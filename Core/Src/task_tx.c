@@ -2,64 +2,111 @@
 #include "cmsis_os.h"
 #include "main.h"
 #include "sys_def.h"
-#include "bmp5.h"
-#include <stdio.h>
+#include <stddef.h>
+#include <string.h>
 
-extern UART_HandleTypeDef huart1; 
+extern UART_HandleTypeDef huart1;
 
-extern struct bmp5_sensor_data data_s1, data_s2, data_s3, data_s4, data_s5, data_s6, data_s7, data_s8, data_s9, data_s10, data_s11, data_s12;
-extern float AccX_g, AccY_g, AccZ_g, GyroX_dps, GyroY_dps, GyroZ_dps;
-extern float AccX_g2, AccY_g2, AccZ_g2, GyroX_dps2, GyroY_dps2, GyroZ_dps2;
-extern float AccX_g3, AccY_g3, AccZ_g3, GyroX_dps3, GyroY_dps3, GyroZ_dps3;
+#define MMF_MAGIC          0x31464D4DUL /* bytes on the wire: "MMF1" */
+#define MMF_PROTOCOL_V1    1U
 
-// ×ã¹»´óµÄ»º³åÇø
-static char tx_buffer[512]; 
+/* å›ºå®šäºŒè¿›åˆ¶å¸§ï¼Œé¿å…æ¯ 5 ms å¯¹ 30 ä¸ªæµ®ç‚¹æ•°è°ƒç”¨ sprintf() çš„å¤§é‡ CPU å¼€é”€ã€‚ */
+#pragma pack(push, 1)
+typedef struct {
+    uint32_t magic;
+    uint16_t version;
+    uint16_t frame_size;
+    uint32_t timestamp_ms;
+    uint32_t sequence;
+    uint16_t bmp_error_mask;
+    uint8_t imu_error_mask;
+    uint8_t reserved;
+    uint32_t deadline_miss_count;
+    uint32_t queue_overflow_count;
+    uint32_t uart_dma_error_count;
+    float pressure_pa[12];
+    float accel_g[3][3];
+    float gyro_dps[3][3];
+    uint16_t crc16;
+} WireFrameV1_t;
+#pragma pack(pop)
+
+static WireFrameV1_t tx_wire_frame;
 
 osThreadId_t TxTaskHandle;
 const osThreadAttr_t TxTask_attributes = {
-  .name = "TxTask",
-  .stack_size = 1024 * 4, 
-  .priority = (osPriority_t) osPriorityNormal, 
+    .name = "TxTask",
+    .stack_size = 1024 * 4,
+    .priority = (osPriority_t)osPriorityNormal,
 };
 
-void TxTask_Init(void) {
-  TxTaskHandle = osThreadNew(StartTxTask, NULL, &TxTask_attributes);
+void TxTask_Init(void)
+{
+    TxTaskHandle = osThreadNew(StartTxTask, NULL, &TxTask_attributes);
+    if (TxTaskHandle == NULL) {
+        Error_Handler();
+    }
 }
 
-void StartTxTask(void *argument) {
-    uint32_t current_time;
-    int len;
-    
-    for(;;) {
-        // µÈ´ıÀ´×Ô SensorTask µÄÊı¾İ×¼±¸¾ÍĞ÷±êÖ¾ (Flag: 0x01)
-        osThreadFlagsWait(0x01, osFlagsWaitAny, osWaitForever);
-        
-        current_time = osKernelGetTickCount();
-        
-        // ¸ñÊ½»¯ 31 ¸öÊı¾İ
-        len = sprintf(tx_buffer, "%lu,%.2f,%.2f,%.2f,%.2f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.2f,%.2f,%.2f,%.2f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.2f,%.2f,%.2f,%.2f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f\n",
-               (unsigned long)current_time,
-               data_s1.pressure, data_s2.pressure, data_s3.pressure, data_s4.pressure,
-               AccX_g, AccY_g, AccZ_g, GyroX_dps, GyroY_dps, GyroZ_dps,
-               data_s5.pressure, data_s6.pressure, data_s7.pressure, data_s8.pressure,
-               AccX_g2, AccY_g2, AccZ_g2, GyroX_dps2, GyroY_dps2, GyroZ_dps2,
-               data_s9.pressure, data_s10.pressure, data_s11.pressure, data_s12.pressure,
-               AccX_g3, AccY_g3, AccZ_g3, GyroX_dps3, GyroY_dps3, GyroZ_dps3);
-        
-        // Ê¹ÓÃ DMA Òì²½·¢ËÍ
-        if (HAL_UART_Transmit_DMA(&huart1, (uint8_t*)tx_buffer, len) == HAL_OK) {
-            // ·¢ËÍ³É¹¦Æô¶¯ºó£¬½øÈë×èÈû×´Ì¬£¬µÈ´ı DMA ·¢ËÍÍê³ÉÖĞ¶ÏµÄ»½ĞÑ±êÖ¾ (Flag: 0x02)
-            // ÕâÑù CPU ¾ÍÄÜÔÚÕâ¸ö¿ÕÏ¶È¥Ö´ĞĞÆäËûÈÎÎñ
-            osThreadFlagsWait(0x02, osFlagsWaitAny, osWaitForever);
-            
-            // DMA ·¢ËÍÍê³Éºó£¬·­×ªÖ¸Ê¾µÆ
-            HAL_GPIO_TogglePin(GPIOF, GPIO_PIN_10);
+static uint16_t crc16_ccitt(const uint8_t *data, uint32_t length)
+{
+    uint16_t crc = 0xFFFFU;
+    uint32_t i;
+    for (i = 0U; i < length; ++i) {
+        uint8_t bit;
+        crc ^= (uint16_t)data[i] << 8;
+        for (bit = 0U; bit < 8U; ++bit) {
+            crc = (crc & 0x8000U) ? (uint16_t)((crc << 1) ^ 0x1021U) : (uint16_t)(crc << 1);
         }
-        else {
-            // Èç¹ûÓÉÓÚÄ³ÖÖÔ­Òò DMA Æô¶¯Ê§°Ü£¨±ÈÈçÉÏÒ»´Î»¹Ã»·¢Íê£¬´®¿Ú»¹ÊÇ BUSY ×´Ì¬£©
-            // ÎÒÃÇÖ÷¶¯¶ªÆúÕâÒ»Ö¡£¬ÒÔ±£Ö¤ÏµÍ³µÄÊµÊ±ĞÔ£¬²»½øĞĞ×èÈûËÀµÈ
+    }
+    return crc;
+}
+
+void StartTxTask(void *argument)
+{
+    MultiModalFrame_t frame;
+    uint32_t tx_flags;
+
+    (void)argument;
+    for (;;) {
+        if (osMessageQueueGet(sample_queue, &frame, NULL, osWaitForever) != osOK) {
+            continue;
         }
-        
-        sys_health.tx_task_tick++;
+
+        tx_wire_frame.magic = MMF_MAGIC;
+        tx_wire_frame.version = MMF_PROTOCOL_V1;
+        tx_wire_frame.frame_size = sizeof(WireFrameV1_t);
+        tx_wire_frame.timestamp_ms = frame.timestamp_ms;
+        tx_wire_frame.sequence = frame.sequence;
+        tx_wire_frame.bmp_error_mask = frame.bmp_error_mask;
+        tx_wire_frame.imu_error_mask = frame.imu_error_mask;
+        tx_wire_frame.reserved = 0U;
+        tx_wire_frame.deadline_miss_count = frame.deadline_miss_count;
+        tx_wire_frame.queue_overflow_count = frame.queue_overflow_count;
+        tx_wire_frame.uart_dma_error_count = frame.uart_dma_error_count;
+        memcpy(tx_wire_frame.pressure_pa, frame.pressure_pa, sizeof(frame.pressure_pa));
+        memcpy(tx_wire_frame.accel_g, frame.accel_g, sizeof(frame.accel_g));
+        memcpy(tx_wire_frame.gyro_dps, frame.gyro_dps, sizeof(frame.gyro_dps));
+        tx_wire_frame.crc16 = crc16_ccitt((const uint8_t *)&tx_wire_frame,
+                                          offsetof(WireFrameV1_t, crc16));
+
+        /* å•ä¸€å‘é€ç¼“å†²åŒºæ˜¯å®‰å…¨çš„ï¼šå¿…é¡»ç­‰ DMA å®Œæˆå›è°ƒåæ‰ä¼šå†™å…¥ä¸‹ä¸€å¸§ã€‚ */
+        (void)osThreadFlagsClear(UART_TX_DONE_FLAG | UART_TX_ERROR_FLAG);
+        if (HAL_UART_Transmit_DMA(&huart1, (uint8_t *)&tx_wire_frame,
+                                  sizeof(WireFrameV1_t)) == HAL_OK) {
+            tx_flags = osThreadFlagsWait(UART_TX_DONE_FLAG | UART_TX_ERROR_FLAG,
+                                         osFlagsWaitAny, UART_TX_TIMEOUT_MS);
+            if (((tx_flags & osFlagsError) == 0U) &&
+                ((tx_flags & UART_TX_DONE_FLAG) != 0U)) {
+                HAL_GPIO_TogglePin(GPIOF, GPIO_PIN_10);
+                sys_health.tx_task_tick++;
+            } else {
+                /* DMA å›è°ƒä¸¢å¤±æ—¶é€€å‡ºç­‰å¾…ï¼Œé¿å…åç»­æ‰€æœ‰å¸§æ°¸ä¹…é˜»å¡ã€‚ */
+                (void)HAL_UART_AbortTransmit(&huart1);
+                sys_health.uart_dma_error_count++;
+            }
+        } else {
+            sys_health.uart_dma_error_count++;
+        }
     }
 }
